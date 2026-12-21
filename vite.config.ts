@@ -3,7 +3,10 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const REPO_BASE = '/Control_inventario/';
+
 export default defineConfig({
+  base: REPO_BASE,
   plugins: [
     react(),
     tailwindcss(),
@@ -18,7 +21,8 @@ export default defineConfig({
         background_color: '#0f172a',
         display: 'standalone',
         orientation: 'portrait',
-        start_url: '/',
+        start_url: REPO_BASE,
+        scope: REPO_BASE,
         icons: [
           {
             src: 'pwa-192x192.png',

@@ -1,0 +1,245 @@
+import React, { useRef, useState, type ChangeEvent } from 'react';
+import {
+  Globe,
+  Sun,
+  Moon,
+  Download,
+  Upload,
+  Trash2,
+  CheckCircle2,
+  AlertTriangle,
+  LogOut,
+} from 'lucide-react';
+import { usePreferences } from '../context/PreferencesContext';
+import { useAuth } from '../context/AuthContext';
+import { exportBackupZip, importBackupZip } from '../db/backup';
+import { clearLocalDeviceData } from '../db/db';
+import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+
+export const SettingsPage: React.FC = () => {
+  const { language, setLanguage, theme, setTheme, t } = usePreferences();
+  const { logout } = useAuth();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(
+    null
+  );
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+
+  const handleExportZip = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const filename = await exportBackupZip();
+      setStatusMsg({ kind: 'success', text: `${t.common.success}: ${filename}` });
+    } catch {
+      setStatusMsg({ kind: 'error', text: t.common.error });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleImportZip = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await importBackupZip(file, 'merge');
+      setStatusMsg({
+        kind: 'success',
+        text: `${t.settings.importSuccess} (+${res.totalApplied})`,
+      });
+    } catch {
+      setStatusMsg({ kind: 'error', text: t.settings.importError });
+    } finally {
+      setBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleConfirmClearDevice = async () => {
+    setConfirmClearOpen(false);
+    setBusy(true);
+    try {
+      await clearLocalDeviceData();
+      logout();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6 max-w-3xl">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">{t.settings.title}</h1>
+      </div>
+
+      {statusMsg && (
+        <div
+          className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
+            statusMsg.kind === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900/60 text-emerald-700 dark:text-emerald-300'
+              : 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300'
+          }`}
+        >
+          {statusMsg.kind === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          )}
+          <span>{statusMsg.text}</span>
+        </div>
+      )}
+
+      {/* Language & Theme */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-5">
+        <h2 className="font-bold text-base">{t.settings.appearance}</h2>
+
+        <div>
+          <label className="flex items-center gap-2 text-xs font-semibold mb-2 text-slate-600 dark:text-slate-400">
+            <Globe className="w-4 h-4" />
+            <span>{t.settings.language}</span>
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setLanguage('es')}
+              className={`rounded-xl px-4 py-3 text-sm font-semibold border transition-colors ${
+                language === 'es'
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t.settings.spanish}
+            </button>
+            <button
+              type="button"
+              onClick={() => setLanguage('zh')}
+              className={`rounded-xl px-4 py-3 text-sm font-semibold border transition-colors ${
+                language === 'zh'
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t.settings.chinese}
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold mb-2 text-slate-600 dark:text-slate-400">
+            {t.settings.theme}
+          </label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setTheme('light')}
+              className={`flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold border transition-colors ${
+                theme === 'light'
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Sun className="w-4 h-4" />
+              <span>{t.settings.lightMode}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme('dark')}
+              className={`flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold border transition-colors ${
+                theme === 'dark'
+                  ? 'bg-blue-600 text-white border-blue-600'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Moon className="w-4 h-4" />
+              <span>{t.settings.darkMode}</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Backup .zip */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div>
+          <h2 className="font-bold text-base">{t.settings.backupTitle}</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            {t.settings.backupDesc}
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-3">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleExportZip}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold px-4 py-3 text-sm transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            <span>{t.settings.exportBackup}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+            className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 font-semibold px-4 py-3 text-sm transition-colors"
+          >
+            <Upload className="w-4 h-4" />
+            <span>{t.settings.importBackup}</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".zip,application/zip"
+            onChange={handleImportZip}
+            className="hidden"
+          />
+        </div>
+      </section>
+
+      {/* Logout (mobile convenience) */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5">
+        <button
+          type="button"
+          onClick={logout}
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold px-5 py-2.5 text-sm transition-colors"
+        >
+          <LogOut className="w-4 h-4" />
+          <span>{t.auth.logout}</span>
+        </button>
+      </section>
+
+      {/* Danger Zone: Clear Local Device Data */}
+      <section className="rounded-2xl bg-red-50/70 dark:bg-red-950/20 border border-red-200 dark:border-red-900/60 p-5 space-y-3">
+        <h2 className="font-bold text-base text-red-700 dark:text-red-400">
+          {t.settings.dangerZone}
+        </h2>
+        <p className="text-sm text-red-600/90 dark:text-red-300/90">
+          {t.settings.clearDeviceDesc}
+        </p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setConfirmClearOpen(true)}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-semibold px-4 py-2.5 text-sm transition-colors"
+        >
+          <Trash2 className="w-4 h-4" />
+          <span>{t.settings.clearDeviceBtn}</span>
+        </button>
+      </section>
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        title={t.settings.clearDeviceBtn}
+        body={t.settings.clearDeviceConfirm}
+        confirmLabel={t.settings.clearDeviceBtn}
+        cancelLabel={t.common.cancel}
+        onConfirm={handleConfirmClearDevice}
+        onCancel={() => setConfirmClearOpen(false)}
+      />
+    </div>
+  );
+};

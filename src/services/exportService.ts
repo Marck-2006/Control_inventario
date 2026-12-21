@@ -3,6 +3,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import type {
   Item,
+  ItemStockInfo,
   Language,
   MovementFilter,
   SummaryByCodeRow,
@@ -72,7 +73,7 @@ export function filterMovementLines(
     if (filter.itemId && line.item_id !== filter.itemId) continue;
 
     const item = itemMap.get(line.item_id);
-    if (!item) continue;
+    if (!item || item.is_deleted) continue;
 
     if (searchLower) {
       const matchesCode = item.codigo.toLowerCase().includes(searchLower);
@@ -224,7 +225,7 @@ export function exportReportToExcel(
       t.summary.equivalentUnits,
     ],
     ...report.rows.map((row) => [
-      row.codigo,
+      row.codigo.trim() || t.catalog.noCode,
       row.nombre,
       row.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
       row.total_quantity,
@@ -267,7 +268,7 @@ export function exportReportToExcel(
       transfer.type === 'ENTRADA' ? t.transfer.entrada : t.transfer.salida,
       transfer.person,
       transfer.area ?? '',
-      item.codigo,
+      item.codigo.trim() || t.catalog.noCode,
       item.nombre,
       line.quantity,
       line.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
@@ -341,7 +342,7 @@ export function exportReportToPdf(
       ],
     ],
     body: report.rows.map((row) => [
-      row.codigo,
+      row.codigo.trim() || t.catalog.noCode,
       row.nombre,
       row.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
       String(row.total_quantity),
@@ -402,7 +403,7 @@ export function exportReportToPdf(
         transfer.type === 'ENTRADA' ? t.transfer.entrada : t.transfer.salida,
         transfer.person,
         transfer.area ?? '-',
-        item.codigo,
+        item.codigo.trim() || t.catalog.noCode,
         item.nombre,
         `${line.quantity} ${line.unit_mode === 'FARDO' ? t.common.bales : t.common.units}`,
       ]),
@@ -413,6 +414,333 @@ export function exportReportToPdf(
   }
 
   const filename = buildExportFilename(report.filter, 'pdf');
+  doc.save(filename);
+  return filename;
+}
+
+function sortCatalogStockEntries(entries: ItemStockInfo[]): ItemStockInfo[] {
+  return [...entries].sort((a, b) => {
+    const ac = a.item.codigo.trim();
+    const bc = b.item.codigo.trim();
+    if (ac && bc) return ac.localeCompare(bc, undefined, { numeric: true });
+    if (ac) return -1;
+    if (bc) return 1;
+    return a.item.nombre.localeCompare(b.item.nombre);
+  });
+}
+
+function sortLowStockEntries(entries: ItemStockInfo[]): ItemStockInfo[] {
+  return [...entries].sort((a, b) => {
+    const missingA = Math.max(0, a.item.min_stock - a.stock);
+    const missingB = Math.max(0, b.item.min_stock - b.stock);
+    if (missingB !== missingA) return missingB - missingA;
+    if (a.stock !== b.stock) return a.stock - b.stock;
+    return a.item.nombre.localeCompare(b.item.nombre);
+  });
+}
+
+/**
+ * 1) Exporta el Catálogo completo de ítems activos a Excel (.xlsx).
+ */
+export function exportCatalogToExcel(
+  items: Item[],
+  stockMap: Map<string, ItemStockInfo>,
+  lang: Language,
+  t: TranslationDict
+): string {
+  const entries = sortCatalogStockEntries(
+    items
+      .filter((i) => !i.is_deleted)
+      .map((item) => {
+        const existing = stockMap.get(item.id);
+        if (existing) return existing;
+        const hasConv =
+          item.unit_mode === 'FARDO' &&
+          item.units_per_bale !== null &&
+          item.units_per_bale > 0;
+        return {
+          item,
+          stock: 0,
+          totalUnits: hasConv ? 0 : null,
+          isLowStock: 0 <= item.min_stock,
+        };
+      })
+  );
+
+  const lowCount = entries.filter((e) => e.isLowStock).length;
+
+  const sheetData: (string | number)[][] = [
+    [t.catalog.exportCatalogTitle],
+    [t.common.generatedAt, formatDateTime(Date.now(), lang)],
+    [t.catalog.totalRegisteredItems, entries.length],
+    [t.catalog.totalLowStockItems, lowCount],
+    [],
+    [
+      t.catalog.codigo,
+      t.catalog.nombre,
+      t.catalog.tipo,
+      t.catalog.unitMode,
+      t.catalog.currentStock,
+      t.catalog.unitsPerBale,
+      t.summary.equivalentUnits,
+      t.catalog.minStock,
+      t.catalog.statusLabel,
+    ],
+    ...entries.map((entry) => [
+      entry.item.codigo.trim() || t.catalog.noCode,
+      entry.item.nombre,
+      entry.item.tipo,
+      entry.item.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
+      entry.stock,
+      entry.item.unit_mode === 'FARDO' && entry.item.units_per_bale !== null
+        ? entry.item.units_per_bale
+        : '-',
+      entry.totalUnits !== null ? entry.totalUnits : '-',
+      entry.item.min_stock,
+      entry.isLowStock ? t.catalog.lowStockBadge : t.catalog.statusOk,
+    ]),
+    [],
+    [t.catalog.totalRegisteredItems, entries.length],
+    [t.catalog.totalLowStockItems, lowCount],
+  ];
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  ws['!cols'] = [
+    { wch: 16 },
+    { wch: 28 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 14 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, t.nav.catalog.slice(0, 31));
+
+  const filename = `BodegaApp_Catalogo_${formatFileDateStamp()}.xlsx`;
+  XLSX.writeFile(wb, filename);
+  return filename;
+}
+
+/**
+ * 1b) Exporta el Catálogo completo de ítems activos a PDF.
+ */
+export function exportCatalogToPdf(
+  items: Item[],
+  stockMap: Map<string, ItemStockInfo>,
+  lang: Language,
+  t: TranslationDict
+): string {
+  const entries = sortCatalogStockEntries(
+    items
+      .filter((i) => !i.is_deleted)
+      .map((item) => {
+        const existing = stockMap.get(item.id);
+        if (existing) return existing;
+        const hasConv =
+          item.unit_mode === 'FARDO' &&
+          item.units_per_bale !== null &&
+          item.units_per_bale > 0;
+        return {
+          item,
+          stock: 0,
+          totalUnits: hasConv ? 0 : null,
+          isLowStock: 0 <= item.min_stock,
+        };
+      })
+  );
+
+  const lowCount = entries.filter((e) => e.isLowStock).length;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+  doc.setFontSize(15);
+  doc.setTextColor(15, 23, 42);
+  doc.text(`${t.appName} — ${t.catalog.exportCatalogTitle}`, 14, 16);
+
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`${t.common.generatedAt}: ${formatDateTime(Date.now(), lang)}`, 14, 23);
+  doc.text(
+    `${t.catalog.totalRegisteredItems}: ${entries.length}  |  ${t.catalog.totalLowStockItems}: ${lowCount}`,
+    14,
+    28
+  );
+
+  autoTable(doc, {
+    startY: 33,
+    head: [
+      [
+        t.catalog.codigo,
+        t.catalog.nombre,
+        t.catalog.tipo,
+        t.catalog.unitMode,
+        t.catalog.currentStock,
+        t.catalog.unitsPerBale,
+        t.summary.equivalentUnits,
+        t.catalog.minStock,
+        t.catalog.statusLabel,
+      ],
+    ],
+    body: entries.map((entry) => [
+      entry.item.codigo.trim() || t.catalog.noCode,
+      entry.item.nombre,
+      entry.item.tipo,
+      entry.item.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
+      String(entry.stock),
+      entry.item.unit_mode === 'FARDO' && entry.item.units_per_bale !== null
+        ? String(entry.item.units_per_bale)
+        : '-',
+      entry.totalUnits !== null ? String(entry.totalUnits) : '-',
+      String(entry.item.min_stock),
+      entry.isLowStock ? t.catalog.lowStockBadge : t.catalog.statusOk,
+    ]),
+    styles: { fontSize: 8.5, cellPadding: 2.2 },
+    headStyles: { fillColor: [15, 23, 42], textColor: 255 },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    didParseCell(data) {
+      if (data.section === 'body' && data.column.index === 8) {
+        if (data.cell.raw === t.catalog.lowStockBadge) {
+          data.cell.styles.textColor = [220, 38, 38];
+          data.cell.styles.fontStyle = 'bold';
+        }
+      }
+    },
+  });
+
+  const filename = `BodegaApp_Catalogo_${formatFileDateStamp()}.pdf`;
+  doc.save(filename);
+  return filename;
+}
+
+/**
+ * 2) Exporta únicamente los ítems activos con stock bajo (stock <= min_stock) a Excel (.xlsx).
+ * Retorna null si no hay ítems con stock bajo para evitar generar archivos vacíos.
+ */
+export function exportLowStockToExcel(
+  items: Item[],
+  stockMap: Map<string, ItemStockInfo>,
+  lang: Language,
+  t: TranslationDict
+): string | null {
+  const lowEntries = sortLowStockEntries(
+    items
+      .filter((i) => !i.is_deleted)
+      .map((item) => stockMap.get(item.id))
+      .filter((info): info is ItemStockInfo => Boolean(info && info.isLowStock))
+  );
+
+  if (lowEntries.length === 0) return null;
+
+  const sheetData: (string | number)[][] = [
+    [t.catalog.exportLowStockTitle],
+    [t.common.generatedAt, formatDateTime(Date.now(), lang)],
+    [t.catalog.totalLowStockItems, lowEntries.length],
+    [],
+    [
+      t.catalog.codigo,
+      t.catalog.nombre,
+      t.catalog.tipo,
+      t.catalog.unitMode,
+      t.catalog.currentStock,
+      t.catalog.minStock,
+      t.catalog.suggestedRestock,
+      t.catalog.statusLabel,
+    ],
+    ...lowEntries.map((entry) => [
+      entry.item.codigo.trim() || t.catalog.noCode,
+      entry.item.nombre,
+      entry.item.tipo,
+      entry.item.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
+      entry.stock,
+      entry.item.min_stock,
+      Math.max(0, entry.item.min_stock - entry.stock),
+      t.catalog.lowStockBadge,
+    ]),
+    [],
+    [t.catalog.totalLowStockItems, lowEntries.length],
+  ];
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(sheetData);
+  ws['!cols'] = [
+    { wch: 16 },
+    { wch: 28 },
+    { wch: 18 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 18 },
+    { wch: 14 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ws, t.dashboard.lowStockCount.slice(0, 31));
+
+  const filename = `BodegaApp_StockBajo_${formatFileDateStamp()}.xlsx`;
+  XLSX.writeFile(wb, filename);
+  return filename;
+}
+
+/**
+ * 2b) Exporta únicamente los ítems activos con stock bajo (stock <= min_stock) a PDF.
+ * Retorna null si no hay ítems con stock bajo para evitar generar archivos vacíos.
+ */
+export function exportLowStockToPdf(
+  items: Item[],
+  stockMap: Map<string, ItemStockInfo>,
+  lang: Language,
+  t: TranslationDict
+): string | null {
+  const lowEntries = sortLowStockEntries(
+    items
+      .filter((i) => !i.is_deleted)
+      .map((item) => stockMap.get(item.id))
+      .filter((info): info is ItemStockInfo => Boolean(info && info.isLowStock))
+  );
+
+  if (lowEntries.length === 0) return null;
+
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+  doc.setFontSize(15);
+  doc.setTextColor(185, 28, 28);
+  doc.text(`${t.appName} — ${t.catalog.exportLowStockTitle}`, 14, 16);
+
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`${t.common.generatedAt}: ${formatDateTime(Date.now(), lang)}`, 14, 23);
+  doc.text(`${t.catalog.totalLowStockItems}: ${lowEntries.length}`, 14, 28);
+
+  autoTable(doc, {
+    startY: 33,
+    head: [
+      [
+        t.catalog.codigo,
+        t.catalog.nombre,
+        t.catalog.tipo,
+        t.catalog.unitMode,
+        t.catalog.currentStock,
+        t.catalog.minStock,
+        t.catalog.suggestedRestock,
+        t.catalog.statusLabel,
+      ],
+    ],
+    body: lowEntries.map((entry) => [
+      entry.item.codigo.trim() || t.catalog.noCode,
+      entry.item.nombre,
+      entry.item.tipo,
+      entry.item.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
+      String(entry.stock),
+      String(entry.item.min_stock),
+      String(Math.max(0, entry.item.min_stock - entry.stock)),
+      t.catalog.lowStockBadge,
+    ]),
+    styles: { fontSize: 8.5, cellPadding: 2.2 },
+    headStyles: { fillColor: [185, 28, 28], textColor: 255 },
+    alternateRowStyles: { fillColor: [254, 242, 242] },
+  });
+
+  const filename = `BodegaApp_StockBajo_${formatFileDateStamp()}.pdf`;
   doc.save(filename);
   return filename;
 }

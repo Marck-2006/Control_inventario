@@ -18,7 +18,7 @@ export interface BaseEntity {
  * Catálogo de productos (SIN columna estática stock_actual).
  */
 export interface Item extends BaseEntity {
-  codigo: string;                // Código único entre ítems activos
+  codigo: string;                // Opcional ("" si no tiene código); único entre ítems activos si se indica
   nombre: string;
   tipo: string;                  // Categoría
   unit_mode: UnitMode;           // "UNIDAD" | "FARDO"

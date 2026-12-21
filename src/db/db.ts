@@ -117,13 +117,49 @@ export async function getItemStockInfo(itemId: string): Promise<ItemStockInfo | 
 
 /**
  * Verifica si un código ya está en uso por otro ítem activo.
+ * Si el código está vacío, retorna false (no valida unicidad para ítems sin código).
  */
 export async function isCodigoTaken(codigo: string, excludeId?: string): Promise<boolean> {
   const normalized = codigo.trim().toLowerCase();
+  if (!normalized) return false;
   const matches = await db.items
     .filter((i) => !i.is_deleted && i.codigo.trim().toLowerCase() === normalized)
     .toArray();
   return matches.some((m) => m.id !== excludeId);
+}
+
+/**
+ * Borrado lógico en cascada al anular un producto:
+ * a) Marca el ítem en `items` con is_deleted: true.
+ * b) Marca todas sus líneas activas en `transfer_items` con is_deleted: true.
+ * c) Si algún `transfer` afectado queda sin líneas activas, también lo marca como is_deleted: true.
+ */
+export async function softDeleteItem(itemId: string): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', db.items, db.transfers, db.transfer_items, async () => {
+    await db.items.update(itemId, { is_deleted: true, updated_at: now });
+
+    const lines = await db.transfer_items.where('item_id').equals(itemId).toArray();
+    const activeLines = lines.filter((l) => !l.is_deleted);
+    if (activeLines.length === 0) return;
+
+    const affectedTransferIds = new Set<string>();
+    for (const line of activeLines) {
+      await db.transfer_items.update(line.id, { is_deleted: true, updated_at: now });
+      affectedTransferIds.add(line.transfer_id);
+    }
+
+    for (const transferId of affectedTransferIds) {
+      const siblingLines = await db.transfer_items
+        .where('transfer_id')
+        .equals(transferId)
+        .toArray();
+      const hasActiveSiblings = siblingLines.some((l) => !l.is_deleted);
+      if (!hasActiveSiblings) {
+        await db.transfers.update(transferId, { is_deleted: true, updated_at: now });
+      }
+    }
+  });
 }
 
 /**
