@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+/* Permite alternar manualmente entre claro/oscuro usando la clase .dark en <html> */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html,
+  body {
+    height: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased;
+  }
+}
