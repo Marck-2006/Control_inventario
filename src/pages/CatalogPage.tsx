@@ -7,6 +7,7 @@ import {
   Trash2,
   X,
   ImagePlus,
+  Camera,
   AlertTriangle,
   SlidersHorizontal,
   Download,
@@ -28,6 +29,7 @@ import { compressImagesToBase64 } from '../utils/imageCompressor';
 import { formatQuantityLabel } from '../utils/formatters';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { AdjustStockModal } from '../components/ui/AdjustStockModal';
+import { CameraModal } from '../components/ui/CameraModal';
 import {
   exportCatalogToExcel,
   exportCatalogToPdf,
@@ -79,6 +81,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
   const [form, setForm] = useState<ItemFormState>(emptyForm);
   const [formError, setFormError] = useState('');
   const [compressing, setCompressing] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Item | null>(null);
   const [deleteImageIdx, setDeleteImageIdx] = useState<number | null>(null);
   const [adjustTarget, setAdjustTarget] = useState<Item | null>(null);
@@ -718,9 +721,9 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
                 </div>
               )}
 
-              {/* Multi-image upload */}
-              <div>
-                <label className="block text-xs font-semibold mb-2">{t.catalog.images}</label>
+              {/* Multi-image upload & integrated camera */}
+              <div className="space-y-2.5">
+                <label className="block text-xs font-semibold">{t.catalog.images}</label>
                 <div className="flex flex-wrap gap-2">
                   {form.images.map((src, idx) => (
                     <div key={idx} className="relative w-20 h-20 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-700">
@@ -735,11 +738,22 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
                       </button>
                     </div>
                   ))}
-                  <label className="w-20 h-20 rounded-xl border-2 border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center justify-center gap-1 cursor-pointer hover:border-blue-500 text-slate-500 dark:text-slate-400 transition-colors">
-                    <ImagePlus className="w-5 h-5" />
-                    <span className="text-[10px] text-center leading-tight px-1">
-                      {compressing ? '...' : t.catalog.addImages}
-                    </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={compressing}
+                    onClick={() => setCameraOpen(true)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 py-2.5 px-3 text-xs font-bold disabled:opacity-50 transition-colors"
+                  >
+                    <Camera className="w-4 h-4 shrink-0" />
+                    <span>{t.catalog.takePhoto}</span>
+                  </button>
+
+                  <label className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 py-2.5 px-3 text-xs font-bold cursor-pointer transition-colors">
+                    <ImagePlus className="w-4 h-4 shrink-0" />
+                    <span>{compressing ? '...' : t.catalog.uploadGallery}</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -839,6 +853,14 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
         item={adjustTarget}
         currentStock={adjustTarget ? (stockMap.get(adjustTarget.id)?.stock ?? 0) : 0}
         onClose={() => setAdjustTarget(null)}
+      />
+
+      <CameraModal
+        open={cameraOpen}
+        onCapture={(dataUrl) =>
+          setForm((prev) => ({ ...prev, images: [...prev.images, dataUrl] }))
+        }
+        onClose={() => setCameraOpen(false)}
       />
     </div>
   );
