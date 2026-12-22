@@ -205,8 +205,9 @@ export const zh: TranslationDict = {
     disconnected: '未连接 P2P',
     error: 'P2P 错误',
     peers: '台设备',
-    syncNow: '立即同步',
+    syncNow: '强制同步',
     lastSync: '上次同步',
-    hint: '通过 WebRTC 在同时打开的手机与电脑间同步。若设备曾关闭，重新同时打开时会自动合并全部数据。',
+    networkError: '最近网络错误',
+    hint: '支持跨网络端到端加密同步（Wi-Fi、移动数据及严格 NAT）。即使手机与电脑不同时打开也会自动同步。',
   },
 };

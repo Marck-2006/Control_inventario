@@ -22,11 +22,30 @@ interface WireMessage {
 const DEFAULT_ROOM_KEY = 'bodegaapp-ctrl-inv-2104';
 const HUB_PEER_ID = `${DEFAULT_ROOM_KEY}-hub`;
 
-const ICE_SERVERS: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-  { urls: 'stun:stun2.l.google.com:19302' },
-];
+function buildIceServers(): RTCIceServer[] {
+  const servers: RTCIceServer[] = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+  ];
+
+  // Configuración opcional de TURN (ej. Metered OpenRelay) vía variables de entorno Vite
+  const turnUrl = import.meta.env.VITE_TURN_URL?.trim();
+  const turnUsername = import.meta.env.VITE_TURN_USERNAME?.trim();
+  const turnCredential = import.meta.env.VITE_TURN_CREDENTIAL?.trim();
+
+  if (turnUrl) {
+    servers.push({
+      urls: turnUrl,
+      ...(turnUsername ? { username: turnUsername } : {}),
+      ...(turnCredential ? { credential: turnCredential } : {}),
+    });
+  }
+
+  return servers;
+}
+
+const ICE_SERVERS: RTCIceServer[] = buildIceServers();
 
 const RECONNECT_DELAY_MS = 4000;
 

@@ -120,22 +120,36 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
 
         <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
-          <button
-            type="button"
-            onClick={() => void syncService.syncNow()}
-            title={`${t.sync.title} — ${syncLabel}`}
-            className="w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <span className={`w-2 h-2 rounded-full shrink-0 ${syncDotClass}`} />
-              <span className="truncate">{syncLabel}</span>
-            </span>
-            <RefreshCw
-              className={`w-3.5 h-3.5 shrink-0 text-slate-400 ${
-                syncState.status === 'syncing' ? 'animate-spin' : ''
-              }`}
-            />
-          </button>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-medium px-1">
+              <span className="flex items-center gap-2 min-w-0">
+                <span className={`w-2 h-2 rounded-full shrink-0 ${syncDotClass}`} />
+                <span className="truncate">{syncLabel}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void syncService.syncNow()}
+                disabled={syncState.status === 'syncing'}
+                title={t.sync.syncNow}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 shrink-0 ${
+                    syncState.status === 'syncing' ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>Sync</span>
+              </button>
+            </div>
+            {syncState.lastError && (
+              <p
+                className="px-1 text-[10px] leading-tight text-red-600 dark:text-red-400 break-all"
+                title={syncState.lastError}
+              >
+                {syncState.lastError}
+              </p>
+            )}
+          </div>
 
           <div className="flex items-center gap-2">
             <button
@@ -179,11 +193,16 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={() => void syncService.syncNow()}
-              title={`${t.sync.title} — ${syncLabel}`}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold border border-slate-200 dark:border-slate-700"
+              title={`${t.sync.syncNow} — ${syncLabel}`}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold border border-slate-200 dark:border-slate-700"
             >
               <span className={`w-2 h-2 rounded-full ${syncDotClass}`} />
               <span>{syncState.peerCount}</span>
+              <RefreshCw
+                className={`w-3 h-3 text-slate-500 ${
+                  syncState.status === 'syncing' ? 'animate-spin' : ''
+                }`}
+              />
             </button>
             <button
               type="button"

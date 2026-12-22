@@ -207,9 +207,14 @@ export const SettingsPage: React.FC = () => {
         )}
 
         {syncState.lastError && (
-          <p className="text-xs text-red-600 dark:text-red-400 font-mono break-all">
-            {syncState.lastError}
-          </p>
+          <div className="rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 px-3 py-2">
+            <p className="text-[11px] font-semibold text-red-700 dark:text-red-300">
+              {t.sync.networkError}:
+            </p>
+            <p className="text-xs text-red-600 dark:text-red-400 font-mono break-all mt-0.5">
+              {syncState.lastError}
+            </p>
+          </div>
         )}
 
         <button
