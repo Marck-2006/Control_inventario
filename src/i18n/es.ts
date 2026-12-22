@@ -202,17 +202,22 @@ export const es = {
       '¿Seguro que deseas borrar todos los datos locales de este dispositivo? Esta acción no se puede deshacer si no tienes una copia .zip.',
   },
   sync: {
-    title: 'Sincronización P2P',
+    title: 'Sincronización Supabase',
     connected: 'Conectado',
     connecting: 'Conectando...',
     syncing: 'Sincronizando...',
-    disconnected: 'Sin conexión P2P',
-    error: 'Error P2P',
-    peers: 'dispositivos',
-    syncNow: 'Forzar sincronización',
+    disconnected: 'Offline',
+    error: 'Error',
+    peers: 'en línea',
+    syncNow: 'Sincronizar ahora',
     lastSync: 'Última sincronización',
     networkError: 'Último error de red',
-    hint: 'Sincronización multi-red cifrada E2E (Wi-Fi, datos móviles y NAT estricto). Funciona incluso si celular y PC no están abiertos al mismo tiempo.',
+    hint: 'Sincronización en tiempo real con Supabase + caché local offline-first.',
+    migrateBtn: 'Migrar datos locales a Supabase',
+    migrating: 'Migrando datos...',
+    migrateDesc:
+      'Sube todos los artículos, movimientos e imágenes (comprimidas a WebP) de este dispositivo hacia Supabase sin borrar nada local.',
+    migrateSuccess: 'Migración completada:',
   },
 };
 

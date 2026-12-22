@@ -11,6 +11,7 @@ import {
   LogOut,
   Wifi,
   RefreshCw,
+  CloudUpload,
 } from 'lucide-react';
 import { usePreferences } from '../context/PreferencesContext';
 import { useAuth } from '../context/AuthContext';
@@ -18,6 +19,10 @@ import { exportBackupZip, importBackupZip } from '../db/backup';
 import { clearLocalDeviceData } from '../db/db';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 import { syncService, type SyncStatusState } from '../services/SyncService';
+import {
+  migrateLocalDataToSupabase,
+  type MigrationResult,
+} from '../services/SupabaseSyncService';
 import { formatDateTime } from '../utils/formatters';
 
 export const SettingsPage: React.FC = () => {
@@ -31,8 +36,28 @@ export const SettingsPage: React.FC = () => {
   );
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [syncState, setSyncState] = useState<SyncStatusState>(() => syncService.getStatus());
+  const [migrating, setMigrating] = useState(false);
+  const [migrationResult, setMigrationResult] = useState<MigrationResult | null>(null);
 
   useEffect(() => syncService.subscribe(setSyncState), []);
+
+  const handleMigrateToSupabase = async () => {
+    setMigrating(true);
+    setMigrationResult(null);
+    try {
+      const res = await migrateLocalDataToSupabase();
+      setMigrationResult(res);
+    } catch (err) {
+      setMigrationResult({
+        itemsUploaded: 0,
+        movementsUploaded: 0,
+        imagesUploaded: 0,
+        errors: [err instanceof Error ? err.message : String(err)],
+      });
+    } finally {
+      setMigrating(false);
+    }
+  };
 
   const handleExportZip = async () => {
     setBusy(true);
@@ -217,17 +242,53 @@ export const SettingsPage: React.FC = () => {
           </div>
         )}
 
-        <button
-          type="button"
-          onClick={() => void syncService.syncNow()}
-          disabled={syncState.status === 'syncing'}
-          className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-semibold px-4 py-2 text-sm disabled:opacity-50 transition-colors"
-        >
-          <RefreshCw
-            className={`w-4 h-4 ${syncState.status === 'syncing' ? 'animate-spin' : ''}`}
-          />
-          <span>{t.sync.syncNow}</span>
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void syncService.syncNow()}
+            disabled={syncState.status === 'syncing' || migrating}
+            className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-semibold px-4 py-2 text-sm disabled:opacity-50 transition-colors"
+          >
+            <RefreshCw
+              className={`w-4 h-4 ${syncState.status === 'syncing' ? 'animate-spin' : ''}`}
+            />
+            <span>{t.sync.syncNow}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleMigrateToSupabase()}
+            disabled={migrating}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 text-sm disabled:opacity-50 transition-colors"
+          >
+            <CloudUpload className={`w-4 h-4 ${migrating ? 'animate-bounce' : ''}`} />
+            <span>{migrating ? t.sync.migrating : t.sync.migrateBtn}</span>
+          </button>
+        </div>
+
+        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          {t.sync.migrateDesc}
+        </p>
+
+        {migrationResult && (
+          <div
+            className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-1 ${
+              migrationResult.errors.length === 0
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900/60 text-emerald-800 dark:text-emerald-200'
+                : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-900/60 text-amber-800 dark:text-amber-200'
+            }`}
+          >
+            <p className="font-bold">
+              {t.sync.migrateSuccess}{' '}
+              {migrationResult.itemsUploaded} items · {migrationResult.movementsUploaded} movements · {migrationResult.imagesUploaded} WebP
+            </p>
+            {migrationResult.errors.map((e, idx) => (
+              <p key={idx} className="font-mono text-red-600 dark:text-red-400 break-all">
+                • {e}
+              </p>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Backup .zip */}

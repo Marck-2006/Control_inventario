@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Lock } from 'lucide-react';
 import { computeStockMap, db } from './db/db';
 import { syncService } from './services/SyncService';
-import { MqttRelayTransport } from './services/MqttRelayTransport';
+import { SupabaseRealtimeTransport } from './services/SupabaseSyncService';
 import { useAuth } from './context/AuthContext';
 import { usePreferences } from './context/PreferencesContext';
 import { AppShell, type PageRoute } from './components/layout/AppShell';
@@ -79,7 +79,7 @@ export default function App() {
       syncService.detachTransport();
       return;
     }
-    const transport = new MqttRelayTransport();
+    const transport = new SupabaseRealtimeTransport();
     void syncService.attachTransport(transport);
     return () => {
       syncService.detachTransport();
