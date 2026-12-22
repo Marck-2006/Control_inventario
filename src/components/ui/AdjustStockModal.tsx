@@ -1,6 +1,7 @@
 import React, { useEffect, useState, type FormEvent } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Calculator, X } from 'lucide-react';
 import { createBaseFields, db } from '../../db/db';
+import { syncService } from '../../services/SyncService';
 import type { Item, Transfer, TransferItem, TransferType } from '../../types';
 import { usePreferences } from '../../context/PreferencesContext';
 import { formatQuantityLabel } from '../../utils/formatters';
@@ -91,6 +92,7 @@ export const AdjustStockModal: React.FC<AdjustStockModalProps> = ({
         await db.transfer_items.add(line);
       });
 
+      syncService.notifyLocalChange();
       onClose();
     } finally {
       setSaving(false);

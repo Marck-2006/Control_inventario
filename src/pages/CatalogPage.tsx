@@ -13,7 +13,15 @@ import {
   FileSpreadsheet,
   FileText,
 } from 'lucide-react';
-import { createBaseFields, db, isCodigoTaken, softDeleteItem, touchFields } from '../db/db';
+import {
+  DEFAULT_MIN_STOCK,
+  createBaseFields,
+  db,
+  getEffectiveMinStock,
+  isCodigoTaken,
+  softDeleteItem,
+  touchFields,
+} from '../db/db';
 import type { Item, ItemStockInfo, Transfer, TransferItem, UnitMode } from '../types';
 import { usePreferences } from '../context/PreferencesContext';
 import { compressImagesToBase64 } from '../utils/imageCompressor';
@@ -26,6 +34,7 @@ import {
   exportLowStockToExcel,
   exportLowStockToPdf,
 } from '../services/exportService';
+import { syncService } from '../services/SyncService';
 
 interface CatalogPageProps {
   items: Item[];
@@ -50,7 +59,7 @@ const emptyForm: ItemFormState = {
   tipo: '',
   unit_mode: 'UNIDAD',
   units_per_bale: '',
-  min_stock: '0',
+  min_stock: String(DEFAULT_MIN_STOCK),
   initial_stock: '0',
   images: [],
 };
@@ -129,7 +138,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
       tipo: item.tipo,
       unit_mode: item.unit_mode,
       units_per_bale: item.units_per_bale !== null ? String(item.units_per_bale) : '',
-      min_stock: String(item.min_stock),
+      min_stock: String(getEffectiveMinStock(item.min_stock)),
       initial_stock: '0',
       images: [...(item.images ?? [])],
     });
@@ -196,8 +205,10 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
         ? rawUnitsPerBale
         : null;
 
-    const minStockNum = Number(form.min_stock);
-    const minStock = Number.isFinite(minStockNum) && minStockNum >= 0 ? minStockNum : 0;
+    const minStockRaw = form.min_stock.trim();
+    const minStockNum = minStockRaw === '' ? DEFAULT_MIN_STOCK : Number(minStockRaw);
+    const minStock =
+      Number.isFinite(minStockNum) && minStockNum >= 0 ? minStockNum : DEFAULT_MIN_STOCK;
 
     if (editingItem) {
       await db.items.update(editingItem.id, {
@@ -254,12 +265,14 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
       }
     }
 
+    syncService.notifyLocalChange();
     setModalOpen(false);
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     await softDeleteItem(deleteTarget.id);
+    syncService.notifyLocalChange();
     setDeleteTarget(null);
   };
 
@@ -424,7 +437,8 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
           {filteredItems.map((item) => {
             const info = stockMap.get(item.id);
             const stock = info?.stock ?? 0;
-            const isLow = info?.isLowStock ?? stock <= item.min_stock;
+            const effectiveMinStock = getEffectiveMinStock(item.min_stock);
+            const isLow = info?.isLowStock ?? stock <= effectiveMinStock;
             const hasImages = (item.images?.length ?? 0) > 0;
 
             return (
@@ -519,7 +533,7 @@ export const CatalogPage: React.FC<CatalogPageProps> = ({
                       }`}
                     >
                       <span className="hidden sm:block text-[11px] font-normal opacity-75">
-                        {t.catalog.currentStock} ({t.catalog.minStock}: {item.min_stock})
+                        {t.catalog.currentStock} ({t.catalog.minStock}: {effectiveMinStock})
                       </span>
                       <span className="block truncate">
                         {formatQuantityLabel(stock, item.unit_mode, item.units_per_bale, t)}

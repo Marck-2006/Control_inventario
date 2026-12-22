@@ -197,4 +197,16 @@ export const zh: TranslationDict = {
     clearDeviceDesc: '仅清空此浏览器的本地 IndexedDB 并退出登录，不影响其他设备。',
     clearDeviceConfirm: '确定要清除此设备上的所有本地数据吗？如果没有 .zip 备份，此操作无法撤销。',
   },
+  sync: {
+    title: 'P2P 同步',
+    connected: '已连接',
+    connecting: '连接中...',
+    syncing: '同步中...',
+    disconnected: '未连接 P2P',
+    error: 'P2P 错误',
+    peers: '台设备',
+    syncNow: '立即同步',
+    lastSync: '上次同步',
+    hint: '通过 WebRTC 在同时打开的手机与电脑间同步。若设备曾关闭，重新同时打开时会自动合并全部数据。',
+  },
 };

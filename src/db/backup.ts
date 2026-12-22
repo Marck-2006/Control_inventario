@@ -153,6 +153,8 @@ export async function importBackupZip(
     const totalApplied =
       restoredItems.length + dump.transfers.length + dump.transfer_items.length;
 
+    syncService.notifyLocalChange();
+
     return {
       items: { inserted: restoredItems.length, updated: 0, skipped: 0 },
       transfers: { inserted: dump.transfers.length, updated: 0, skipped: 0 },

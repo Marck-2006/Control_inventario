@@ -1,4 +1,4 @@
-import React, { useRef, useState, type ChangeEvent } from 'react';
+import React, { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   Globe,
   Sun,
@@ -9,12 +9,16 @@ import {
   CheckCircle2,
   AlertTriangle,
   LogOut,
+  Wifi,
+  RefreshCw,
 } from 'lucide-react';
 import { usePreferences } from '../context/PreferencesContext';
 import { useAuth } from '../context/AuthContext';
 import { exportBackupZip, importBackupZip } from '../db/backup';
 import { clearLocalDeviceData } from '../db/db';
 import { ConfirmDialog } from '../components/ui/ConfirmDialog';
+import { syncService, type SyncStatusState } from '../services/SyncService';
+import { formatDateTime } from '../utils/formatters';
 
 export const SettingsPage: React.FC = () => {
   const { language, setLanguage, theme, setTheme, t } = usePreferences();
@@ -26,6 +30,9 @@ export const SettingsPage: React.FC = () => {
     null
   );
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [syncState, setSyncState] = useState<SyncStatusState>(() => syncService.getStatus());
+
+  useEffect(() => syncService.subscribe(setSyncState), []);
 
   const handleExportZip = async () => {
     setBusy(true);
@@ -159,6 +166,63 @@ export const SettingsPage: React.FC = () => {
             </button>
           </div>
         </div>
+      </section>
+
+      {/* P2P Sync Status */}
+      <section className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Wifi className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <h2 className="font-bold text-base">{t.sync.title}</h2>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 self-start sm:self-auto px-2.5 py-1 rounded-full text-xs font-bold ${
+              syncState.status === 'connected' && syncState.peerCount > 0
+                ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                : syncState.status === 'connected'
+                ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                : syncState.status === 'error'
+                ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            {syncState.status === 'syncing'
+              ? t.sync.syncing
+              : syncState.status === 'connecting'
+              ? t.sync.connecting
+              : syncState.status === 'connected'
+              ? `${t.sync.connected} · ${syncState.peerCount} ${t.sync.peers}`
+              : syncState.status === 'error'
+              ? t.sync.error
+              : t.sync.disconnected}
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-500 dark:text-slate-400">{t.sync.hint}</p>
+
+        {syncState.lastSyncedAt && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t.sync.lastSync}: <strong>{formatDateTime(syncState.lastSyncedAt, language)}</strong>
+          </p>
+        )}
+
+        {syncState.lastError && (
+          <p className="text-xs text-red-600 dark:text-red-400 font-mono break-all">
+            {syncState.lastError}
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={() => void syncService.syncNow()}
+          disabled={syncState.status === 'syncing'}
+          className="inline-flex items-center justify-center gap-2 rounded-xl border border-blue-200 dark:border-blue-800/70 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50 font-semibold px-4 py-2 text-sm disabled:opacity-50 transition-colors"
+        >
+          <RefreshCw
+            className={`w-4 h-4 ${syncState.status === 'syncing' ? 'animate-spin' : ''}`}
+          />
+          <span>{t.sync.syncNow}</span>
+        </button>
       </section>
 
       {/* Backup .zip */}

@@ -201,6 +201,18 @@ export const es = {
     clearDeviceConfirm:
       '¿Seguro que deseas borrar todos los datos locales de este dispositivo? Esta acción no se puede deshacer si no tienes una copia .zip.',
   },
+  sync: {
+    title: 'Sincronización P2P',
+    connected: 'Conectado',
+    connecting: 'Conectando...',
+    syncing: 'Sincronizando...',
+    disconnected: 'Sin conexión P2P',
+    error: 'Error P2P',
+    peers: 'dispositivos',
+    syncNow: 'Sincronizar ahora',
+    lastSync: 'Última sincronización',
+    hint: 'Conecta celular y PC abiertos al mismo tiempo usando WebRTC. Si un dispositivo estuvo cerrado, se sincronizará automáticamente al abrir ambos.',
+  },
 };
 
 export type TranslationDict = DeepString<typeof es>;

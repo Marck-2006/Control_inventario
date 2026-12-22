@@ -34,6 +34,7 @@ import {
   exportReportToExcel,
   exportReportToPdf,
 } from '../services/exportService';
+import { getEffectiveMinStock } from '../db/db';
 import { exportBackupZip } from '../db/backup';
 
 interface DashboardPageProps {
@@ -282,7 +283,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                       {info.item.nombre}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {t.catalog.minStock}: {info.item.min_stock}
+                      {t.catalog.minStock}: {getEffectiveMinStock(info.item.min_stock)}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">

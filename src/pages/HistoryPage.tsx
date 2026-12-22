@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { db, getItemStockInfo, touchFields } from '../db/db';
+import { syncService } from '../services/SyncService';
 import type {
   Item,
   MovementFilter,
@@ -156,6 +157,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       detail: editDetail.trim() || undefined,
       ...touchFields(),
     });
+    syncService.notifyLocalChange();
     setEditingTransfer(null);
   };
 
@@ -191,6 +193,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
       quantity: qty,
       ...touchFields(),
     });
+    syncService.notifyLocalChange();
     setEditingLine(null);
     setEditLineError('');
   };
@@ -212,6 +215,7 @@ export const HistoryPage: React.FC<HistoryPageProps> = ({
     } else {
       await db.transfer_items.update(voidTarget.data.id, { is_deleted: true, ...now });
     }
+    syncService.notifyLocalChange();
     setVoidTarget(null);
   };
 

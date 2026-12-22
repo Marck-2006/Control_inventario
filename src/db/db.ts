@@ -7,6 +7,21 @@ import type {
   TransferItem,
 } from '../types';
 
+export const DEFAULT_MIN_STOCK = 10;
+
+export function getEffectiveMinStock(value: number | null | undefined): number {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < 0
+  ) {
+    return DEFAULT_MIN_STOCK;
+  }
+  return value;
+}
+
 export const generateId = (): string => {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -87,11 +102,12 @@ export function computeStockMap(
       item.units_per_bale !== null &&
       item.units_per_bale > 0;
 
+    const minStock = getEffectiveMinStock(item.min_stock);
     result.set(item.id, {
       item,
       stock,
       totalUnits: hasConversion ? stock * (item.units_per_bale as number) : null,
-      isLowStock: stock <= item.min_stock,
+      isLowStock: stock <= minStock,
     });
   }
 

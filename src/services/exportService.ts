@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { getEffectiveMinStock } from '../db/db';
 import type {
   Item,
   ItemStockInfo,
@@ -431,8 +432,8 @@ function sortCatalogStockEntries(entries: ItemStockInfo[]): ItemStockInfo[] {
 
 function sortLowStockEntries(entries: ItemStockInfo[]): ItemStockInfo[] {
   return [...entries].sort((a, b) => {
-    const missingA = Math.max(0, a.item.min_stock - a.stock);
-    const missingB = Math.max(0, b.item.min_stock - b.stock);
+    const missingA = Math.max(0, getEffectiveMinStock(a.item.min_stock) - a.stock);
+    const missingB = Math.max(0, getEffectiveMinStock(b.item.min_stock) - b.stock);
     if (missingB !== missingA) return missingB - missingA;
     if (a.stock !== b.stock) return a.stock - b.stock;
     return a.item.nombre.localeCompare(b.item.nombre);
@@ -462,7 +463,7 @@ export function exportCatalogToExcel(
           item,
           stock: 0,
           totalUnits: hasConv ? 0 : null,
-          isLowStock: 0 <= item.min_stock,
+          isLowStock: 0 <= getEffectiveMinStock(item.min_stock),
         };
       })
   );
@@ -496,7 +497,7 @@ export function exportCatalogToExcel(
         ? entry.item.units_per_bale
         : '-',
       entry.totalUnits !== null ? entry.totalUnits : '-',
-      entry.item.min_stock,
+      getEffectiveMinStock(entry.item.min_stock),
       entry.isLowStock ? t.catalog.lowStockBadge : t.catalog.statusOk,
     ]),
     [],
@@ -547,7 +548,7 @@ export function exportCatalogToPdf(
           item,
           stock: 0,
           totalUnits: hasConv ? 0 : null,
-          isLowStock: 0 <= item.min_stock,
+          isLowStock: 0 <= getEffectiveMinStock(item.min_stock),
         };
       })
   );
@@ -593,7 +594,7 @@ export function exportCatalogToPdf(
         ? String(entry.item.units_per_bale)
         : '-',
       entry.totalUnits !== null ? String(entry.totalUnits) : '-',
-      String(entry.item.min_stock),
+      String(getEffectiveMinStock(entry.item.min_stock)),
       entry.isLowStock ? t.catalog.lowStockBadge : t.catalog.statusOk,
     ]),
     styles: { fontSize: 8.5, cellPadding: 2.2 },
@@ -654,8 +655,8 @@ export function exportLowStockToExcel(
       entry.item.tipo,
       entry.item.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
       entry.stock,
-      entry.item.min_stock,
-      Math.max(0, entry.item.min_stock - entry.stock),
+      getEffectiveMinStock(entry.item.min_stock),
+      Math.max(0, getEffectiveMinStock(entry.item.min_stock) - entry.stock),
       t.catalog.lowStockBadge,
     ]),
     [],
@@ -731,8 +732,8 @@ export function exportLowStockToPdf(
       entry.item.tipo,
       entry.item.unit_mode === 'FARDO' ? t.catalog.modeFardo : t.catalog.modeUnidad,
       String(entry.stock),
-      String(entry.item.min_stock),
-      String(Math.max(0, entry.item.min_stock - entry.stock)),
+      String(getEffectiveMinStock(entry.item.min_stock)),
+      String(Math.max(0, getEffectiveMinStock(entry.item.min_stock) - entry.stock)),
       t.catalog.lowStockBadge,
     ]),
     styles: { fontSize: 8.5, cellPadding: 2.2 },

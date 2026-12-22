@@ -1,7 +1,9 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Lock } from 'lucide-react';
 import { computeStockMap, db } from './db/db';
+import { syncService } from './services/SyncService';
+import { PeerJsTransport } from './services/PeerJsTransport';
 import { useAuth } from './context/AuthContext';
 import { usePreferences } from './context/PreferencesContext';
 import { AppShell, type PageRoute } from './components/layout/AppShell';
@@ -71,6 +73,18 @@ export default function App() {
   const { isAuthenticated } = useAuth();
   const [activePage, setActivePage] = useState<PageRoute>('dashboard');
   const [openCreateToken, setOpenCreateToken] = useState(0);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      syncService.detachTransport();
+      return;
+    }
+    const transport = new PeerJsTransport();
+    void syncService.attachTransport(transport);
+    return () => {
+      syncService.detachTransport();
+    };
+  }, [isAuthenticated]);
 
   const handleQuickNewProduct = () => {
     setActivePage('catalog');

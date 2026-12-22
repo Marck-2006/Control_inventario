@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { createBaseFields, db, getItemStockInfo } from '../db/db';
+import { syncService } from '../services/SyncService';
 import type {
   Item,
   ItemStockInfo,
@@ -276,6 +277,7 @@ export const TransferPage: React.FC<TransferPageProps> = ({
         await db.transfer_items.bulkAdd(lines);
       });
 
+      syncService.notifyLocalChange();
       setCart([]);
       setDetail('');
       setSuccessMsg(t.transfer.savedMessage);

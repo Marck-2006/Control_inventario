@@ -12,9 +12,27 @@ import type { Table } from 'dexie';
 const SCHEMA_VERSION = 1;
 const DEVICE_ID_KEY = 'bodega_device_id';
 const LAST_SYNC_KEY = 'bodega_last_sync_ts';
+const LOCAL_BC_NAME = 'bodegaapp_local_sync';
+
+export type SyncConnectionStatus =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'syncing'
+  | 'error';
+
+export interface SyncStatusState {
+  status: SyncConnectionStatus;
+  peerCount: number;
+  role: 'hub' | 'peer' | null;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+}
+
+type SyncStatusListener = (state: SyncStatusState) => void;
 
 /**
- * Interfaz desacoplada para conectar en el futuro un canal P2P/Relay
+ * Interfaz desacoplada para conectar un canal P2P/Relay
  * sin base de datos en la nube (ej. WebRTC/PeerJS o MQTT con cifrado E2E).
  */
 export interface SyncTransport {
@@ -23,6 +41,17 @@ export interface SyncTransport {
   disconnect(): Promise<void>;
   sendDelta(payload: SyncDeltaPayload): Promise<void>;
   onDeltaReceived(handler: (payload: SyncDeltaPayload) => Promise<void>): () => void;
+  onStatusChange?(
+    handler: (snap: {
+      status: 'disconnected' | 'connecting' | 'connected' | 'error';
+      role: 'hub' | 'peer' | null;
+      peerCount: number;
+      lastError: string | null;
+    }) => void
+  ): () => void;
+  onPeerReady?(
+    handler: (sendFullState: (payload: SyncDeltaPayload) => Promise<void>) => Promise<void>
+  ): () => void;
 }
 
 export function getOrCreateDeviceId(): string {
@@ -103,6 +132,35 @@ async function mergeTableLWW<T extends BaseEntity>(
 export class SyncService {
   private transport: SyncTransport | null = null;
   private unsubscribeTransport: (() => void) | null = null;
+  private unsubscribeStatus: (() => void) | null = null;
+  private unsubscribePeerReady: (() => void) | null = null;
+  private localChannel: BroadcastChannel | null = null;
+  private broadcastTimer: number | null = null;
+  private lastBroadcastAt = 0;
+  private listeners = new Set<SyncStatusListener>();
+
+  private state: SyncStatusState = {
+    status: 'disconnected',
+    peerCount: 0,
+    role: null,
+    lastSyncedAt: getLastSyncTimestamp() || null,
+    lastError: null,
+  };
+
+  subscribe(listener: SyncStatusListener): () => void {
+    this.listeners.add(listener);
+    listener({ ...this.state });
+    return () => this.listeners.delete(listener);
+  }
+
+  getStatus(): SyncStatusState {
+    return { ...this.state };
+  }
+
+  private setState(partial: Partial<SyncStatusState>): void {
+    this.state = { ...this.state, ...partial };
+    this.listeners.forEach((l) => l({ ...this.state }));
+  }
 
   /**
    * Exporta en JSON todos los registros (incluyendo borrados lógicos con is_deleted: true)
@@ -110,9 +168,15 @@ export class SyncService {
    */
   async exportDelta(sinceTimestamp = 0): Promise<SyncDeltaPayload> {
     const [items, transfers, transfer_items] = await Promise.all([
-      db.items.where('updated_at').above(sinceTimestamp).toArray(),
-      db.transfers.where('updated_at').above(sinceTimestamp).toArray(),
-      db.transfer_items.where('updated_at').above(sinceTimestamp).toArray(),
+      sinceTimestamp <= 0
+        ? db.items.toArray()
+        : db.items.where('updated_at').above(sinceTimestamp).toArray(),
+      sinceTimestamp <= 0
+        ? db.transfers.toArray()
+        : db.transfers.where('updated_at').above(sinceTimestamp).toArray(),
+      sinceTimestamp <= 0
+        ? db.transfer_items.toArray()
+        : db.transfer_items.where('updated_at').above(sinceTimestamp).toArray(),
     ]);
 
     return {
@@ -139,6 +203,11 @@ export class SyncService {
       ? payload.transfer_items
       : [];
 
+    const prevStatus = this.state.status;
+    if (prevStatus === 'connected') {
+      this.setState({ status: 'syncing' });
+    }
+
     const result = await db.transaction(
       'rw',
       db.items,
@@ -164,6 +233,7 @@ export class SyncService {
       }
     );
 
+    const now = Date.now();
     if (typeof payload.exportedAt === 'number' && payload.exportedAt > 0) {
       const currentLast = getLastSyncTimestamp();
       if (payload.exportedAt > currentLast) {
@@ -171,22 +241,152 @@ export class SyncService {
       }
     }
 
+    console.info(
+      `[BodegaSync] Merge completado (+${result.totalApplied} cambios): items(${result.items.inserted}i/${result.items.updated}u/${result.items.skipped}s), transfers(${result.transfers.inserted}i/${result.transfers.updated}u/${result.transfers.skipped}s), lines(${result.transfer_items.inserted}i/${result.transfer_items.updated}u/${result.transfer_items.skipped}s)`
+    );
+
+    this.setState({
+      status: prevStatus === 'syncing' ? 'connected' : prevStatus,
+      lastSyncedAt: now,
+    });
+
     return result;
   }
 
   /**
-   * Conecta opcionalmente un transporte P2P/Relay en el futuro.
+   * Dispara explícitamente el envío de cambios locales hacia todos los peers conectados
+   * y otras pestañas del mismo navegador (BroadcastChannel).
+   */
+  notifyLocalChange(): void {
+    if (this.broadcastTimer !== null) {
+      window.clearTimeout(this.broadcastTimer);
+    }
+    this.broadcastTimer = window.setTimeout(() => {
+      this.broadcastTimer = null;
+      void this.flushLocalDelta();
+    }, 150);
+  }
+
+  private async flushLocalDelta(): Promise<void> {
+    const since = this.lastBroadcastAt > 1000 ? this.lastBroadcastAt - 1000 : 0;
+    const payload = await this.exportDelta(since);
+    this.lastBroadcastAt = payload.exportedAt;
+
+    if (
+      payload.items.length === 0 &&
+      payload.transfers.length === 0 &&
+      payload.transfer_items.length === 0
+    ) {
+      return;
+    }
+
+    if (this.localChannel) {
+      try {
+        this.localChannel.postMessage(payload);
+      } catch (err) {
+        console.warn('[BodegaSync] Error en BroadcastChannel:', err);
+      }
+    }
+
+    if (this.transport) {
+      await this.transport.sendDelta(payload);
+    }
+  }
+
+  /**
+   * Fuerza una sincronización completa del estado local hacia todos los peers conectados.
+   */
+  async syncNow(): Promise<void> {
+    const prevStatus = this.state.status;
+    this.setState({ status: 'syncing' });
+    try {
+      const fullPayload = await this.exportDelta(0);
+      this.lastBroadcastAt = fullPayload.exportedAt;
+
+      if (this.localChannel) {
+        this.localChannel.postMessage(fullPayload);
+      }
+      if (this.transport) {
+        await this.transport.sendDelta(fullPayload);
+      }
+      this.setState({
+        status: prevStatus === 'disconnected' ? 'disconnected' : 'connected',
+        lastSyncedAt: Date.now(),
+      });
+      console.info('[BodegaSync] Sincronización completa manual enviada.');
+    } catch (err) {
+      console.warn('[BodegaSync] Error en syncNow:', err);
+      this.setState({
+        status: 'error',
+        lastError: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * Conecta el transporte P2P y BroadcastChannel local para pestañas del mismo dispositivo.
    */
   async attachTransport(transport: SyncTransport): Promise<void> {
     this.detachTransport();
     this.transport = transport;
-    await transport.connect();
+
+    // Canal local para múltiples pestañas del mismo navegador
+    if (typeof BroadcastChannel !== 'undefined') {
+      this.localChannel = new BroadcastChannel(LOCAL_BC_NAME);
+      this.localChannel.onmessage = (event) => {
+        const payload = event.data as SyncDeltaPayload;
+        if (!payload || payload.deviceId === getOrCreateDeviceId()) {
+          // Igual permitir merge si es otra pestaña con el mismo deviceId
+          if (!payload) return;
+        }
+        void this.mergeDelta(payload);
+      };
+    }
+
+    if (transport.onStatusChange) {
+      this.unsubscribeStatus = transport.onStatusChange((snap) => {
+        this.setState({
+          status: snap.status,
+          role: snap.role,
+          peerCount: snap.peerCount,
+          lastError: snap.lastError,
+        });
+      });
+    }
+
+    if (transport.onPeerReady) {
+      this.unsubscribePeerReady = transport.onPeerReady(async (sendFullState) => {
+        console.info('[BodegaSync] Peer listo: enviando estado completo local...');
+        const full = await this.exportDelta(0);
+        this.lastBroadcastAt = full.exportedAt;
+        await sendFullState(full);
+      });
+    }
+
     this.unsubscribeTransport = transport.onDeltaReceived(async (delta) => {
       await this.mergeDelta(delta);
     });
+
+    await transport.connect();
   }
 
   detachTransport(): void {
+    if (this.broadcastTimer !== null) {
+      window.clearTimeout(this.broadcastTimer);
+      this.broadcastTimer = null;
+    }
+    if (this.localChannel) {
+      this.localChannel.close();
+      this.localChannel = null;
+    }
+    if (this.unsubscribeStatus) {
+      this.unsubscribeStatus();
+      this.unsubscribeStatus = null;
+    }
+    if (this.unsubscribePeerReady) {
+      this.unsubscribePeerReady();
+      this.unsubscribePeerReady = null;
+    }
     if (this.unsubscribeTransport) {
       this.unsubscribeTransport();
       this.unsubscribeTransport = null;
@@ -195,6 +395,7 @@ export class SyncService {
       void this.transport.disconnect();
       this.transport = null;
     }
+    this.setState({ status: 'disconnected', peerCount: 0, role: null });
   }
 }
 

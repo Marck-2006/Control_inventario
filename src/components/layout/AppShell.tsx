@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Package,
@@ -9,9 +9,11 @@ import {
   LogOut,
   Sun,
   Moon,
+  RefreshCw,
 } from 'lucide-react';
 import { usePreferences } from '../../context/PreferencesContext';
 import { useAuth } from '../../context/AuthContext';
+import { syncService, type SyncStatusState } from '../../services/SyncService';
 
 export type PageRoute =
   | 'dashboard'
@@ -36,6 +38,33 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const { t, theme, toggleTheme, language, setLanguage } = usePreferences();
   const { logout } = useAuth();
+  const [syncState, setSyncState] = useState<SyncStatusState>(() => syncService.getStatus());
+
+  useEffect(() => syncService.subscribe(setSyncState), []);
+
+  const syncDotClass =
+    syncState.status === 'connected'
+      ? syncState.peerCount > 0
+        ? 'bg-emerald-500'
+        : 'bg-blue-500'
+      : syncState.status === 'syncing'
+      ? 'bg-amber-500 animate-pulse'
+      : syncState.status === 'connecting'
+      ? 'bg-amber-400 animate-pulse'
+      : syncState.status === 'error'
+      ? 'bg-red-500'
+      : 'bg-slate-400';
+
+  const syncLabel =
+    syncState.status === 'syncing'
+      ? t.sync.syncing
+      : syncState.status === 'connecting'
+      ? t.sync.connecting
+      : syncState.status === 'connected'
+      ? `${t.sync.connected} (${syncState.peerCount})`
+      : syncState.status === 'error'
+      ? t.sync.error
+      : t.sync.disconnected;
 
   const navItems: { id: PageRoute; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
     { id: 'dashboard', label: t.nav.dashboard, icon: LayoutDashboard, badge: lowStockCount > 0 ? lowStockCount : undefined },
@@ -91,6 +120,23 @@ export const AppShell: React.FC<AppShellProps> = ({
         </nav>
 
         <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+          <button
+            type="button"
+            onClick={() => void syncService.syncNow()}
+            title={`${t.sync.title} — ${syncLabel}`}
+            className="w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <span className={`w-2 h-2 rounded-full shrink-0 ${syncDotClass}`} />
+              <span className="truncate">{syncLabel}</span>
+            </span>
+            <RefreshCw
+              className={`w-3.5 h-3.5 shrink-0 text-slate-400 ${
+                syncState.status === 'syncing' ? 'animate-spin' : ''
+              }`}
+            />
+          </button>
+
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -130,6 +176,15 @@ export const AppShell: React.FC<AppShellProps> = ({
             <span className="font-bold text-base">{t.appName}</span>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void syncService.syncNow()}
+              title={`${t.sync.title} — ${syncLabel}`}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-semibold border border-slate-200 dark:border-slate-700"
+            >
+              <span className={`w-2 h-2 rounded-full ${syncDotClass}`} />
+              <span>{syncState.peerCount}</span>
+            </button>
             <button
               type="button"
               onClick={() => setLanguage(language === 'es' ? 'zh' : 'es')}
