@@ -202,10 +202,10 @@ export const SettingsPage: React.FC = () => {
           </div>
           <span
             className={`inline-flex items-center gap-1.5 self-start sm:self-auto px-2.5 py-1 rounded-full text-xs font-bold ${
-              syncState.status === 'connected' && syncState.peerCount > 0
+              syncState.status === 'connected' && syncState.pendingCount === 0
                 ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                : syncState.status === 'connected'
-                ? 'bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                : syncState.status === 'syncing' || syncState.status === 'connecting' || syncState.pendingCount > 0
+                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
                 : syncState.status === 'error'
                 ? 'bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
@@ -215,15 +215,25 @@ export const SettingsPage: React.FC = () => {
               ? t.sync.syncing
               : syncState.status === 'connecting'
               ? t.sync.connecting
-              : syncState.status === 'connected'
-              ? `${t.sync.connected} · ${syncState.peerCount} ${t.sync.peers}`
               : syncState.status === 'error'
               ? t.sync.error
+              : syncState.status === 'connected'
+              ? syncState.pendingCount > 0
+                ? `${t.sync.pendingLabel}: ${syncState.pendingCount}`
+                : t.sync.connected
+              : syncState.pendingCount > 0
+              ? `${t.sync.disconnected} (${syncState.pendingCount})`
               : t.sync.disconnected}
           </span>
         </div>
 
         <p className="text-xs text-slate-500 dark:text-slate-400">{t.sync.hint}</p>
+
+        {syncState.pendingCount > 0 && (
+          <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+            {t.sync.pendingLabel}: {syncState.pendingCount}
+          </p>
+        )}
 
         {syncState.lastSyncedAt && (
           <p className="text-xs text-slate-500 dark:text-slate-400">

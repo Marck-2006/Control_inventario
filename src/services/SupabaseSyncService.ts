@@ -13,6 +13,12 @@ import type {
   TransferType,
 } from '../types';
 import type { SyncTransport } from './SyncService';
+import {
+  enqueueSyncOperation,
+  getSyncQueue,
+  removeFromSyncQueue,
+  type SyncQueueEntry,
+} from './syncQueue';
 
 export interface SupabaseStatusSnapshot {
   status: 'disconnected' | 'connecting' | 'connected' | 'error';
@@ -185,6 +191,27 @@ export class SupabaseRealtimeTransport implements SyncTransport {
   private statusHandlers = new Set<StatusHandler>();
   private deltaHandlers = new Set<DeltaHandler>();
   private destroyed = false;
+  private isFlushing = false;
+
+  private handleOnline = () => {
+    if (this.destroyed) return;
+    console.info('[SupabaseSync] Conexión recuperada (online). Vaciando syncQueue...');
+    void this.flushAndPull();
+  };
+
+  private handleOffline = () => {
+    if (this.destroyed) return;
+    this.status = 'disconnected';
+    this.emitStatus();
+  };
+
+  private handleVisibilityChange = () => {
+    if (this.destroyed) return;
+    if (document.visibilityState === 'visible' && navigator.onLine) {
+      console.info('[SupabaseSync] App en primer plano. Revisando syncQueue...');
+      void this.flushAndPull();
+    }
+  };
 
   onStatusChange(handler: StatusHandler): () => void {
     this.statusHandlers.add(handler);
@@ -213,12 +240,19 @@ export class SupabaseRealtimeTransport implements SyncTransport {
 
   async connect(): Promise<void> {
     this.destroyed = false;
-    this.status = 'connecting';
+    this.status = navigator.onLine ? 'connecting' : 'disconnected';
     this.lastError = null;
     this.emitStatus();
 
-    // 1. Descargar estado actual desde Supabase al conectar
-    await this.pullAllFromSupabase();
+    // Escuchar eventos de red y regreso a primer plano
+    window.addEventListener('online', this.handleOnline);
+    window.addEventListener('offline', this.handleOffline);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+
+    // 1. Si hay cambios pendientes en cola offline, subirlos primero y luego hacer pull
+    if (navigator.onLine) {
+      await this.flushAndPull();
+    }
 
     // 2. Suscribirse a cambios en tiempo real en `items` y `movements`
     if (this.destroyed) return;
@@ -272,12 +306,119 @@ export class SupabaseRealtimeTransport implements SyncTransport {
 
   async disconnect(): Promise<void> {
     this.destroyed = true;
+    window.removeEventListener('online', this.handleOnline);
+    window.removeEventListener('offline', this.handleOffline);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     if (this.channel) {
       await supabase.removeChannel(this.channel);
       this.channel = null;
     }
     this.status = 'disconnected';
     this.emitStatus();
+  }
+
+  /**
+   * Procesa la cola offline (`syncQueue`) en orden FIFO:
+   * 1) Imágenes WebP + items (upsert / delete)
+   * 2) Movements (upsert / delete)
+   * Luego descarga (pull) de Supabase haciendo merge LWW por `id` y `updated_at`.
+   */
+  async flushAndPull(): Promise<void> {
+    if (!navigator.onLine) {
+      this.status = 'disconnected';
+      this.emitStatus();
+      return;
+    }
+    await this.flushQueue();
+    await this.pullAllFromSupabase();
+  }
+
+  async flushQueue(): Promise<void> {
+    if (this.isFlushing || !navigator.onLine) return;
+    const queue = getSyncQueue();
+    if (queue.length === 0) return;
+
+    this.isFlushing = true;
+    try {
+      // Orden FIFO garantizando que items (y sus imágenes WebP) vayan antes que movements
+      const itemOps = queue
+        .filter((q) => q.entityKind === 'item')
+        .sort((a, b) => a.updatedAt - b.updatedAt);
+      const movementOps = queue
+        .filter((q) => q.entityKind === 'movement')
+        .sort((a, b) => a.updatedAt - b.updatedAt);
+
+      for (const entry of itemOps) {
+        await this.processQueueEntry(entry);
+      }
+      for (const entry of movementOps) {
+        await this.processQueueEntry(entry);
+      }
+    } finally {
+      this.isFlushing = false;
+    }
+  }
+
+  private async processQueueEntry(entry: SyncQueueEntry): Promise<void> {
+    try {
+      if (entry.op === 'delete_item') {
+        const { error } = await supabase.from('items').delete().eq('id', entry.entityId);
+        if (error) throw error;
+        removeFromSyncQueue('item', entry.entityId, entry.updatedAt);
+        return;
+      }
+
+      if (entry.op === 'upsert_item') {
+        const row = { ...entry.payload } as unknown as SupabaseItemRow;
+        if (entry.pendingImageDataUrl) {
+          const uploaded = await ensureRemoteImageUrl(
+            entry.entityId,
+            entry.pendingImageDataUrl
+          );
+          if (uploaded.url) {
+            row.image_url = uploaded.url;
+            const localItem = await db.items.get(entry.entityId);
+            if (localItem) {
+              await db.items.update(entry.entityId, {
+                images: [uploaded.url, ...(localItem.images ?? []).slice(1)],
+              });
+            }
+          }
+        }
+        const { error } = await supabase.from('items').upsert(row, { onConflict: 'id' });
+        if (error) throw error;
+        removeFromSyncQueue('item', entry.entityId, entry.updatedAt);
+        return;
+      }
+
+      if (entry.op === 'delete_movement') {
+        const { error } = await supabase
+          .from('movements')
+          .delete()
+          .eq('id', entry.entityId);
+        if (error) throw error;
+        removeFromSyncQueue('movement', entry.entityId, entry.updatedAt);
+        return;
+      }
+
+      if (entry.op === 'upsert_movement') {
+        const row = entry.payload as unknown as SupabaseMovementRow;
+        const { error } = await supabase
+          .from('movements')
+          .upsert(row, { onConflict: 'id' });
+        if (error) throw error;
+        removeFromSyncQueue('movement', entry.entityId, entry.updatedAt);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.lastError = msg;
+      this.status = navigator.onLine ? 'error' : 'disconnected';
+      this.emitStatus();
+      console.warn(
+        `[SupabaseSync] Operación ${entry.op} (${entry.entityId}) sigue en cola:`,
+        msg
+      );
+    }
   }
 
   async pullAllFromSupabase(): Promise<void> {
@@ -483,96 +624,182 @@ export class SupabaseRealtimeTransport implements SyncTransport {
   }
 
   async sendDelta(payload: SyncDeltaPayload): Promise<void> {
+    const [allItems, allTransfers, allLines] = await Promise.all([
+      db.items.toArray(),
+      db.transfers.toArray(),
+      db.transfer_items.toArray(),
+    ]);
+    const stockMap = computeStockMap(allItems, allTransfers, allLines);
+    const transferMap = new Map(allTransfers.map((t) => [t.id, t]));
+
+    // 1) Preparar operaciones de items
+    for (const item of payload.items) {
+      if (item.is_deleted) {
+        if (!navigator.onLine) {
+          enqueueSyncOperation({
+            op: 'delete_item',
+            entityId: item.id,
+            entityKind: 'item',
+            payload: { id: item.id },
+            updatedAt: item.updated_at,
+          });
+          continue;
+        }
+        const { error } = await supabase.from('items').delete().eq('id', item.id);
+        if (error) {
+          enqueueSyncOperation({
+            op: 'delete_item',
+            entityId: item.id,
+            entityKind: 'item',
+            payload: { id: item.id },
+            updatedAt: item.updated_at,
+          });
+          this.lastError = error.message;
+          this.status = 'error';
+          this.emitStatus();
+        }
+        continue;
+      }
+
+      const rawImg = item.images?.[0] ?? null;
+      const isDataUrl = Boolean(rawImg && rawImg.trim().startsWith('data:image/'));
+      const baseRow: SupabaseItemRow = {
+        id: item.id,
+        code: item.codigo.trim() || null,
+        name: item.nombre,
+        type: item.tipo || null,
+        quantity: stockMap.get(item.id)?.stock ?? 0,
+        min_stock: getEffectiveMinStock(item.min_stock),
+        image_url: !isDataUrl && rawImg ? rawImg : null,
+        updated_at: toIso(item.updated_at),
+      };
+
+      if (!navigator.onLine) {
+        enqueueSyncOperation({
+          op: 'upsert_item',
+          entityId: item.id,
+          entityKind: 'item',
+          payload: baseRow as unknown as Record<string, unknown>,
+          pendingImageDataUrl: isDataUrl ? rawImg : null,
+          updatedAt: item.updated_at,
+        });
+        continue;
+      }
+
+      try {
+        if (isDataUrl && rawImg) {
+          const uploaded = await ensureRemoteImageUrl(item.id, rawImg);
+          if (uploaded.url) {
+            baseRow.image_url = uploaded.url;
+            if (uploaded.uploaded) {
+              await db.items.update(item.id, {
+                images: [uploaded.url, ...item.images.slice(1)],
+              });
+            }
+          }
+        }
+        const { error } = await supabase
+          .from('items')
+          .upsert(baseRow, { onConflict: 'id' });
+        if (error) throw error;
+        removeFromSyncQueue('item', item.id, item.updated_at);
+      } catch (err) {
+        enqueueSyncOperation({
+          op: 'upsert_item',
+          entityId: item.id,
+          entityKind: 'item',
+          payload: baseRow as unknown as Record<string, unknown>,
+          pendingImageDataUrl: isDataUrl ? rawImg : null,
+          updatedAt: item.updated_at,
+        });
+        const msg = err instanceof Error ? err.message : String(err);
+        this.lastError = msg;
+        this.status = navigator.onLine ? 'error' : 'disconnected';
+        this.emitStatus();
+      }
+    }
+
+    // 2) Preparar operaciones de movements
+    for (const line of payload.transfer_items) {
+      const transfer = transferMap.get(line.transfer_id);
+      const shouldDelete = line.is_deleted || !transfer || transfer.is_deleted;
+
+      if (shouldDelete) {
+        if (!navigator.onLine) {
+          enqueueSyncOperation({
+            op: 'delete_movement',
+            entityId: line.id,
+            entityKind: 'movement',
+            payload: { id: line.id },
+            updatedAt: line.updated_at,
+          });
+          continue;
+        }
+        const { error } = await supabase.from('movements').delete().eq('id', line.id);
+        if (error) {
+          enqueueSyncOperation({
+            op: 'delete_movement',
+            entityId: line.id,
+            entityKind: 'movement',
+            payload: { id: line.id },
+            updatedAt: line.updated_at,
+          });
+          this.lastError = error.message;
+          this.status = 'error';
+          this.emitStatus();
+        }
+        continue;
+      }
+
+      const movRow: SupabaseMovementRow = {
+        id: line.id,
+        item_id: line.item_id,
+        movement_type: transfer.type,
+        quantity: line.quantity,
+        person: transfer.person,
+        note: encodeMovementNote(transfer.area, transfer.detail),
+        created_at: toIso(transfer.timestamp || line.created_at),
+      };
+
+      if (!navigator.onLine) {
+        enqueueSyncOperation({
+          op: 'upsert_movement',
+          entityId: line.id,
+          entityKind: 'movement',
+          payload: movRow as unknown as Record<string, unknown>,
+          updatedAt: line.updated_at,
+        });
+        continue;
+      }
+
+      try {
+        const { error } = await supabase
+          .from('movements')
+          .upsert(movRow, { onConflict: 'id' });
+        if (error) throw error;
+        removeFromSyncQueue('movement', line.id, line.updated_at);
+      } catch (err) {
+        enqueueSyncOperation({
+          op: 'upsert_movement',
+          entityId: line.id,
+          entityKind: 'movement',
+          payload: movRow as unknown as Record<string, unknown>,
+          updatedAt: line.updated_at,
+        });
+        const msg = err instanceof Error ? err.message : String(err);
+        this.lastError = msg;
+        this.status = navigator.onLine ? 'error' : 'disconnected';
+        this.emitStatus();
+      }
+    }
+
     if (!navigator.onLine) {
       this.status = 'disconnected';
       this.emitStatus();
-      return;
-    }
-
-    try {
-      const [allItems, allTransfers, allLines] = await Promise.all([
-        db.items.toArray(),
-        db.transfers.toArray(),
-        db.transfer_items.toArray(),
-      ]);
-      const stockMap = computeStockMap(allItems, allTransfers, allLines);
-      const transferMap = new Map(allTransfers.map((t) => [t.id, t]));
-
-      // 1) Upsert / delete items
-      for (const item of payload.items) {
-        if (item.is_deleted) {
-          await supabase.from('items').delete().eq('id', item.id);
-          continue;
-        }
-
-        let imageUrl: string | null = null;
-        if (item.images?.[0]) {
-          try {
-            const uploaded = await ensureRemoteImageUrl(item.id, item.images[0]);
-            imageUrl = uploaded.url;
-            if (uploaded.uploaded && imageUrl) {
-              // Guardar URL pública en Dexie para no volver a subir
-              const nextImages = [imageUrl, ...item.images.slice(1)];
-              await db.items.update(item.id, { images: nextImages });
-            }
-          } catch (imgErr) {
-            console.warn('[SupabaseSync] Imagen no subida:', imgErr);
-          }
-        }
-
-        const currentQty = stockMap.get(item.id)?.stock ?? 0;
-        const { error } = await supabase.from('items').upsert(
-          {
-            id: item.id,
-            code: item.codigo.trim() || null,
-            name: item.nombre,
-            type: item.tipo || null,
-            quantity: currentQty,
-            min_stock: getEffectiveMinStock(item.min_stock),
-            image_url: imageUrl,
-            updated_at: toIso(item.updated_at),
-          },
-          { onConflict: 'id' }
-        );
-        if (error) throw error;
-      }
-
-      // 2) Upsert / delete movements (transfer_items)
-      for (const line of payload.transfer_items) {
-        if (line.is_deleted) {
-          await supabase.from('movements').delete().eq('id', line.id);
-          continue;
-        }
-        const transfer = transferMap.get(line.transfer_id);
-        if (!transfer || transfer.is_deleted) {
-          await supabase.from('movements').delete().eq('id', line.id);
-          continue;
-        }
-
-        const { error } = await supabase.from('movements').upsert(
-          {
-            id: line.id,
-            item_id: line.item_id,
-            movement_type: transfer.type,
-            quantity: line.quantity,
-            person: transfer.person,
-            note: encodeMovementNote(transfer.area, transfer.detail),
-            created_at: toIso(transfer.timestamp || line.created_at),
-          },
-          { onConflict: 'id' }
-        );
-        if (error) throw error;
-      }
-
+    } else if (getSyncQueue().length === 0) {
       this.status = 'connected';
       this.lastError = null;
       this.emitStatus();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.status = 'error';
-      this.lastError = msg;
-      this.emitStatus();
-      console.warn('[SupabaseSync] Error enviando cambios:', msg);
     }
   }
 }

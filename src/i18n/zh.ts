@@ -206,11 +206,12 @@ export const zh: TranslationDict = {
   },
   sync: {
     title: 'Supabase 同步',
-    connected: '已连接',
+    connected: '已同步',
     connecting: '连接中...',
     syncing: '同步中...',
     disconnected: '离线',
     error: '错误',
+    pendingLabel: '待上传更改',
     peers: '在线',
     syncNow: '立即同步',
     lastSync: '上次同步',

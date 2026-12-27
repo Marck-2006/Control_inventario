@@ -8,6 +8,7 @@ import type {
   TransferItem,
 } from '../types';
 import type { Table } from 'dexie';
+import { getSyncQueueCount, subscribeSyncQueue } from './syncQueue';
 
 const SCHEMA_VERSION = 1;
 const DEVICE_ID_KEY = 'bodega_device_id';
@@ -24,6 +25,7 @@ export type SyncConnectionStatus =
 export interface SyncStatusState {
   status: SyncConnectionStatus;
   peerCount: number;
+  pendingCount: number;
   role: 'hub' | 'peer' | null;
   lastSyncedAt: number | null;
   lastError: string | null;
@@ -52,6 +54,7 @@ export interface SyncTransport {
   onPeerReady?(
     handler: (sendFullState: (payload: SyncDeltaPayload) => Promise<void>) => Promise<void>
   ): () => void;
+  flushAndPull?(): Promise<void>;
 }
 
 export function getOrCreateDeviceId(): string {
@@ -134,6 +137,7 @@ export class SyncService {
   private unsubscribeTransport: (() => void) | null = null;
   private unsubscribeStatus: (() => void) | null = null;
   private unsubscribePeerReady: (() => void) | null = null;
+  private unsubscribeQueue: (() => void) | null = null;
   private localChannel: BroadcastChannel | null = null;
   private broadcastTimer: number | null = null;
   private lastBroadcastAt = 0;
@@ -142,6 +146,7 @@ export class SyncService {
   private state: SyncStatusState = {
     status: 'disconnected',
     peerCount: 0,
+    pendingCount: getSyncQueueCount(),
     role: null,
     lastSyncedAt: getLastSyncTimestamp() || null,
     lastError: null,
@@ -300,24 +305,35 @@ export class SyncService {
     const prevStatus = this.state.status;
     this.setState({ status: 'syncing' });
     try {
-      const fullPayload = await this.exportDelta(0);
-      this.lastBroadcastAt = fullPayload.exportedAt;
+      // Si hay un flush pendiente en la cola offline, vaciarlo primero antes de descargar
+      if (this.transport?.flushAndPull) {
+        await this.transport.flushAndPull();
+      } else {
+        const fullPayload = await this.exportDelta(0);
+        this.lastBroadcastAt = fullPayload.exportedAt;
 
-      if (this.localChannel) {
-        this.localChannel.postMessage(fullPayload);
-      }
-      if (this.transport) {
-        await this.transport.sendDelta(fullPayload);
+        if (this.localChannel) {
+          this.localChannel.postMessage(fullPayload);
+        }
+        if (this.transport) {
+          await this.transport.sendDelta(fullPayload);
+        }
       }
       this.setState({
-        status: prevStatus === 'disconnected' ? 'disconnected' : 'connected',
+        status: navigator.onLine
+          ? prevStatus === 'error'
+            ? 'error'
+            : 'connected'
+          : 'disconnected',
+        pendingCount: getSyncQueueCount(),
         lastSyncedAt: Date.now(),
       });
-      console.info('[BodegaSync] Sincronización completa manual enviada.');
+      console.info('[BodegaSync] Sincronización completa ejecutada.');
     } catch (err) {
       console.warn('[BodegaSync] Error en syncNow:', err);
       this.setState({
         status: 'error',
+        pendingCount: getSyncQueueCount(),
         lastError: err instanceof Error ? err.message : String(err),
       });
     }
@@ -363,6 +379,10 @@ export class SyncService {
       });
     }
 
+    this.unsubscribeQueue = subscribeSyncQueue((pendingCount) => {
+      this.setState({ pendingCount });
+    });
+
     this.unsubscribeTransport = transport.onDeltaReceived(async (delta) => {
       await this.mergeDelta(delta);
     });
@@ -386,6 +406,10 @@ export class SyncService {
     if (this.unsubscribePeerReady) {
       this.unsubscribePeerReady();
       this.unsubscribePeerReady = null;
+    }
+    if (this.unsubscribeQueue) {
+      this.unsubscribeQueue();
+      this.unsubscribeQueue = null;
     }
     if (this.unsubscribeTransport) {
       this.unsubscribeTransport();

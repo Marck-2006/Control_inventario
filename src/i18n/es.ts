@@ -210,11 +210,12 @@ export const es = {
   },
   sync: {
     title: 'Sincronización Supabase',
-    connected: 'Conectado',
+    connected: 'Sincronizado',
     connecting: 'Conectando...',
     syncing: 'Sincronizando...',
     disconnected: 'Offline',
     error: 'Error',
+    pendingLabel: 'Pendientes por subir',
     peers: 'en línea',
     syncNow: 'Sincronizar ahora',
     lastSync: 'Última sincronización',

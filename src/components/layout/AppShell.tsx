@@ -43,16 +43,16 @@ export const AppShell: React.FC<AppShellProps> = ({
   useEffect(() => syncService.subscribe(setSyncState), []);
 
   const syncDotClass =
-    syncState.status === 'connected'
-      ? syncState.peerCount > 0
-        ? 'bg-emerald-500'
-        : 'bg-blue-500'
-      : syncState.status === 'syncing'
+    syncState.status === 'syncing'
       ? 'bg-amber-500 animate-pulse'
       : syncState.status === 'connecting'
       ? 'bg-amber-400 animate-pulse'
       : syncState.status === 'error'
       ? 'bg-red-500'
+      : syncState.status === 'connected'
+      ? syncState.pendingCount > 0
+        ? 'bg-amber-500'
+        : 'bg-emerald-500'
       : 'bg-slate-400';
 
   const syncLabel =
@@ -60,10 +60,14 @@ export const AppShell: React.FC<AppShellProps> = ({
       ? t.sync.syncing
       : syncState.status === 'connecting'
       ? t.sync.connecting
-      : syncState.status === 'connected'
-      ? `${t.sync.connected} (${syncState.peerCount})`
       : syncState.status === 'error'
       ? t.sync.error
+      : syncState.status === 'connected'
+      ? syncState.pendingCount > 0
+        ? `${t.sync.connected} (${syncState.pendingCount})`
+        : t.sync.connected
+      : syncState.pendingCount > 0
+      ? `${t.sync.disconnected} (${syncState.pendingCount})`
       : t.sync.disconnected;
 
   const navItems: { id: PageRoute; label: string; icon: React.ComponentType<{ className?: string }>; badge?: number }[] = [
@@ -197,7 +201,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold border border-slate-200 dark:border-slate-700"
             >
               <span className={`w-2 h-2 rounded-full ${syncDotClass}`} />
-              <span>{syncState.peerCount}</span>
+              <span>{syncState.pendingCount > 0 ? syncState.pendingCount : syncState.status === 'connected' ? 'OK' : '0'}</span>
               <RefreshCw
                 className={`w-3 h-3 text-slate-500 ${
                   syncState.status === 'syncing' ? 'animate-spin' : ''
