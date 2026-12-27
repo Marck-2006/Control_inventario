@@ -14,6 +14,7 @@ import {
 import { usePreferences } from '../../context/PreferencesContext';
 import { useAuth } from '../../context/AuthContext';
 import { syncService, type SyncStatusState } from '../../services/SyncService';
+import { BrandIcon } from '../ui/BrandIcon';
 
 export type PageRoute =
   | 'dashboard'
@@ -84,9 +85,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Sidebar (Desktop) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 z-20">
         <div className="flex items-center gap-2.5 px-5 py-4 border-b border-slate-200 dark:border-slate-800">
-          <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
-            <Package className="w-5 h-5" />
-          </div>
+          <BrandIcon className="w-9 h-9 rounded-xl shadow-sm shrink-0" />
           <span className="font-bold text-lg tracking-tight">{t.appName}</span>
         </div>
 
@@ -188,9 +187,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         {/* Mobile Header */}
         <header className="lg:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-white/95 dark:bg-slate-900/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center">
-              <Package className="w-4 h-4" />
-            </div>
+            <BrandIcon className="w-8 h-8 rounded-lg shrink-0" />
             <span className="font-bold text-base">{t.appName}</span>
           </div>
           <div className="flex items-center gap-1.5">

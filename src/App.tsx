@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Lock } from 'lucide-react';
+import { BrandIcon } from './components/ui/BrandIcon';
 import { computeStockMap, db } from './db/db';
 import { syncService } from './services/SyncService';
 import { SupabaseRealtimeTransport } from './services/SupabaseSyncService';
@@ -34,9 +34,7 @@ function LoginView() {
     <div className="min-h-screen flex items-center justify-center p-4 bg-slate-50 dark:bg-slate-950">
       <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg p-6">
         <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-12 h-12 rounded-xl bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-3">
-            <Lock className="w-6 h-6" />
-          </div>
+          <BrandIcon className="w-16 h-16 rounded-2xl shadow-md mb-3" />
           <h1 className="text-xl font-bold text-slate-900 dark:text-white">{t.auth.title}</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">{t.auth.subtitle}</p>
         </div>

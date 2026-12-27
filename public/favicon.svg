@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0f172a"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#1e293b" stroke-width="6"/>
+  <!-- Isometric box -->
+  <polygon points="256,104 392,180 256,256 120,180" fill="#38bdf8"/>
+  <polygon points="120,180 256,256 256,400 120,324" fill="#2563eb"/>
+  <polygon points="392,180 256,256 256,400 392,324" fill="#1d4ed8"/>
+  <!-- Box inner crisp highlights -->
+  <path d="M256 104L392 180L256 256L120 180Z" stroke="#ffffff" stroke-opacity="0.35" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M188 142L324 218" stroke="#ffffff" stroke-opacity="0.7" stroke-width="10" stroke-linecap="round"/>
+  <!-- Checkmark badge -->
+  <circle cx="364" cy="348" r="66" fill="#0f172a"/>
+  <circle cx="364" cy="348" r="54" fill="#38bdf8"/>
+  <path d="M338 349L356 367L392 330" stroke="#0f172a" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
