@@ -3,6 +3,7 @@ import {
   computeStockMap,
   db,
   getEffectiveMinStock,
+  softDeleteItem,
 } from '../db/db';
 import { PRODUCT_IMAGES_BUCKET, supabase } from '../lib/supabase';
 import type {
@@ -140,6 +141,16 @@ async function ensureRemoteImageUrl(
 
   const { data } = supabase.storage.from(PRODUCT_IMAGES_BUCKET).getPublicUrl(path);
   return { url: data.publicUrl, uploaded: true };
+}
+
+async function tryRemoveRemoteImage(itemId: string): Promise<void> {
+  try {
+    await supabase.storage
+      .from(PRODUCT_IMAGES_BUCKET)
+      .remove([`items/${itemId}.webp`]);
+  } catch (err) {
+    console.warn(`[SupabaseSync] No se pudo borrar imagen de ${itemId}:`, err);
+  }
 }
 
 function encodeMovementNote(area?: string, detail?: string): string | null {
@@ -364,6 +375,7 @@ export class SupabaseRealtimeTransport implements SyncTransport {
       if (entry.op === 'delete_item') {
         const { error } = await supabase.from('items').delete().eq('id', entry.entityId);
         if (error) throw error;
+        await tryRemoveRemoteImage(entry.entityId);
         removeFromSyncQueue('item', entry.entityId, entry.updatedAt);
         return;
       }
@@ -433,6 +445,55 @@ export class SupabaseRealtimeTransport implements SyncTransport {
 
       const remoteItems = (itemsRes.data ?? []) as SupabaseItemRow[];
       const remoteMovs = (movsRes.data ?? []) as SupabaseMovementRow[];
+
+      const remoteItemIds = new Set(remoteItems.map((r) => r.id));
+      const remoteMovIds = new Set(remoteMovs.map((r) => r.id));
+
+      const queue = getSyncQueue();
+      const pendingUpsertItemIds = new Set(
+        queue.filter((q) => q.op === 'upsert_item').map((q) => q.entityId)
+      );
+      const pendingUpsertMovIds = new Set(
+        queue.filter((q) => q.op === 'upsert_movement').map((q) => q.entityId)
+      );
+
+      // Reconciliación: borrar del caché local lo que ya no existe en Supabase
+      // (siempre que no esté en syncQueue pendiente de subir)
+      const localItems = await db.items.toArray();
+      for (const localItem of localItems) {
+        if (
+          !localItem.is_deleted &&
+          !remoteItemIds.has(localItem.id) &&
+          !pendingUpsertItemIds.has(localItem.id)
+        ) {
+          await softDeleteItem(localItem.id);
+        }
+      }
+
+      const localLines = await db.transfer_items.toArray();
+      for (const localLine of localLines) {
+        if (
+          !localLine.is_deleted &&
+          !remoteMovIds.has(localLine.id) &&
+          !pendingUpsertMovIds.has(localLine.id)
+        ) {
+          const now = Date.now();
+          await db.transfer_items.update(localLine.id, {
+            is_deleted: true,
+            updated_at: now,
+          });
+          const siblings = await db.transfer_items
+            .where('transfer_id')
+            .equals(localLine.transfer_id)
+            .toArray();
+          if (!siblings.some((s) => !s.is_deleted)) {
+            await db.transfers.update(localLine.transfer_id, {
+              is_deleted: true,
+              updated_at: now,
+            });
+          }
+        }
+      }
 
       const mappedItems: Item[] = [];
       for (const row of remoteItems) {
@@ -528,7 +589,7 @@ export class SupabaseRealtimeTransport implements SyncTransport {
     oldRow?: Partial<SupabaseItemRow>
   ): Promise<void> {
     if (eventType === 'DELETE' && oldRow?.id) {
-      await db.items.update(oldRow.id, { is_deleted: true, updated_at: Date.now() });
+      await softDeleteItem(oldRow.id);
       return;
     }
     if (!newRow?.id) return;
@@ -572,10 +633,24 @@ export class SupabaseRealtimeTransport implements SyncTransport {
     oldRow?: Partial<SupabaseMovementRow>
   ): Promise<void> {
     if (eventType === 'DELETE' && oldRow?.id) {
+      const now = Date.now();
+      const line = await db.transfer_items.get(oldRow.id);
       await db.transfer_items.update(oldRow.id, {
         is_deleted: true,
-        updated_at: Date.now(),
+        updated_at: now,
       });
+      if (line?.transfer_id) {
+        const siblings = await db.transfer_items
+          .where('transfer_id')
+          .equals(line.transfer_id)
+          .toArray();
+        if (!siblings.some((s) => !s.is_deleted)) {
+          await db.transfers.update(line.transfer_id, {
+            is_deleted: true,
+            updated_at: now,
+          });
+        }
+      }
       return;
     }
     if (!newRow?.id) return;
@@ -657,6 +732,8 @@ export class SupabaseRealtimeTransport implements SyncTransport {
           this.lastError = error.message;
           this.status = 'error';
           this.emitStatus();
+        } else {
+          await tryRemoveRemoteImage(item.id);
         }
         continue;
       }
